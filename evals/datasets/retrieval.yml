@@ -1,0 +1,179 @@
+# ---------------------------------------------------------------------------
+# Labelled retrieval set.
+#
+# Retrieval is evaluated on its own, separately from answer quality. That
+# separation is the point: a wrong answer over the right documents and a wrong
+# answer over the wrong documents look identical in an end-to-end score, and
+# they have completely different fixes.
+#
+# THE LABELLING RULE
+# `relevant` lists the documents a correct query *must* have in context. A
+# document is in the list only if omitting it would make a correct answer
+# impossible - which in practice means the relations the SQL has to reference.
+#
+# Metric-contract documents are therefore labelled relevant only when the metric
+# is the thing being asked for and its definition is load-bearing (`gmv_at_risk`
+# is a composite nobody can reconstruct from column names; `gmv` when the
+# question says "GMV" and the caveat that it is not revenue must reach the
+# answer). They are NOT labelled for every question that happens to touch a
+# measure, because a mart carrying the column already makes the query writable.
+#
+# An earlier revision of this file labelled them everywhere, which produced a
+# recall figure that measured the labels rather than the retriever. That is the
+# easiest way to build an evaluation set that punishes correct behaviour.
+#
+# `guide:join-grain` is never labelled: it is pinned by configs/retrieval.yml,
+# so counting it would inflate every recall figure by construction.
+#
+# WHAT IS NOT HERE
+# Most out-of-scope questions have moved to `ask.yml`. Retrieval cannot refuse
+# them - measured, in docs/evaluation.md#retrieval-cannot-refuse: "what was our
+# profit margin" scores 5.93 against the in-scope "are we spending too much on
+# shipping?" at 3.60, so no threshold separates the two. Refusing them is the
+# job of the authoring prompt and the SQL guardrail, and they are tested there.
+# One case remains below to prove the score floor does work when a question has
+# no lexical connection to the warehouse at all.
+#
+# Run: uv run python scripts/run_evals.py --suite retrieval
+# ---------------------------------------------------------------------------
+
+version: 1
+suite: retrieval
+
+cases:
+  # ---------------------------------------------------------------- normal
+  - id: ret_seller_gmv
+    kind: normal
+    question: which sellers generate the most GMV?
+    relevant:
+      - model:marts.mart_seller_scorecard
+
+  - id: ret_late_by_state
+    kind: normal
+    question: how does delivery performance vary by customer state?
+    relevant:
+      - model:marts.mart_geography_delivery
+
+  - id: ret_negative_reviews
+    kind: normal
+    question: what share of reviews are negative?
+    relevant:
+      - metric:negative_review_rate
+    note: >-
+      The definition is load-bearing: "negative" means a score of 1 or 2, which
+      is a convention recorded in the contract and nowhere in the schema.
+
+  - id: ret_freight_ratio
+    kind: normal
+    question: how much of order value is freight?
+    relevant:
+      - metric:freight_to_order_ratio
+    note: A ratio of two measures. Not reconstructible from a column name.
+
+  - id: ret_category_delays
+    kind: normal
+    question: which product categories have the worst delivery delays?
+    relevant:
+      - model:marts.mart_category_performance
+
+  - id: ret_gmv_at_risk
+    kind: normal
+    question: how much GMV is associated with a poor customer experience?
+    relevant:
+      - metric:gmv_at_risk
+    note: >-
+      A composite metric whose definition of "poor experience" exists only in
+      the contract. Retrieving the mart without it produces a query that
+      computes something else and calls it the same name.
+
+  - id: ret_avg_order_value
+    kind: normal
+    question: what is the average order value?
+    relevant:
+      - metric:average_order_value
+
+  - id: ret_on_time_rate
+    kind: normal
+    question: what percentage of orders arrive on time?
+    relevant:
+      - metric:on_time_delivery_rate
+
+  # -------------------------------------------------- vocabulary mismatch
+  # The question uses business words the schema does not. This is where lexical
+  # retrieval is genuinely weakest, and where the synonym map in
+  # configs/retrieval.yml earns or fails to earn its place. Recall is reported
+  # per kind so this class cannot hide inside the aggregate.
+  - id: ret_vocab_shipping_cost
+    kind: vocabulary_mismatch
+    question: are we spending too much on shipping?
+    relevant:
+      - metric:freight_value
+    note: '"shipping" never appears in the schema, which calls it freight.'
+
+  - id: ret_vocab_unhappy
+    kind: vocabulary_mismatch
+    question: how many customers were unhappy with their purchase?
+    relevant:
+      - metric:negative_review_rate
+
+  - id: ret_vocab_slow
+    kind: vocabulary_mismatch
+    question: how slow are our deliveries compared to what we promised?
+    relevant:
+      - metric:delivery_delay_days
+
+  - id: ret_vocab_merchants
+    kind: vocabulary_mismatch
+    question: which merchants have the worst on-time record?
+    relevant:
+      - model:marts.mart_seller_scorecard
+    note: '"merchant" is the business word; the schema says seller throughout.'
+
+  # --------------------------------------------------------- multi-table
+  - id: ret_seller_and_reviews
+    kind: multi_hop
+    question: do the sellers with the highest GMV also have the worst reviews?
+    relevant:
+      - model:marts.mart_seller_scorecard
+    note: >-
+      Answerable from one mart because the scorecard already carries both
+      measures - which is exactly why the mart exists. The interesting failure
+      would be retrieving fact_order_items and fact_reviews and rebuilding a
+      join that inflates GMV.
+
+  - id: ret_delay_vs_score
+    kind: multi_hop
+    question: is there a relationship between delivery delay and review score?
+    relevant:
+      - model:marts.mart_delivery_review_relationship
+
+  # ------------------------------------------------- grain-sensitive
+  - id: ret_grain_order_count
+    kind: grain_sensitive
+    question: how many orders included more than one item?
+    relevant:
+      - model:marts.mart_order_experience
+    note: >-
+      The order-grain mart carries item_count per order. Answering from
+      fact_order_items requires a GROUP BY that is easy to get wrong.
+
+  - id: ret_grain_payment_total
+    kind: grain_sensitive
+    question: what is the total amount customers actually paid?
+    relevant:
+      - metric:payment_value
+    note: >-
+      The contract states outright that this is not GMV and that reporting them
+      interchangeably is a defect. Without it the model has no reason to know.
+
+  # ------------------------------------------------------- out of scope
+  # Only the case retrieval can actually decide. The rest are enforced by the
+  # workflow and live in ask.yml - see the header.
+  - id: ret_oos_no_lexical_overlap
+    kind: out_of_scope
+    question: how do our delivery times compare to Amazon and Mercado Livre?
+    relevant: []
+    note: >-
+      No external benchmark exists in a single-marketplace dataset. Retrieval
+      does catch this one: the distinctive terms have no representation in the
+      corpus at all, so the top score falls below the absolute floor.

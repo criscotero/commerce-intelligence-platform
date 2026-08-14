@@ -1,0 +1,73 @@
+review_id,review_score,review_comment_message,experience_theme
+NLP_001,1,"O produto atrasou muito e chegou quase um mês depois do prazo prometido.",logistics
+NLP_002,1,"Até hoje não recebi meu pedido, prazo de entrega totalmente estourado.",logistics
+NLP_003,2,"Entrega muito demorada, esperei semanas além do combinado.",logistics
+NLP_004,1,"Atraso absurdo na entrega, a transportadora não deu nenhuma satisfação.",logistics
+NLP_005,2,"Chegou com muito atraso e perdi a data do presente.",logistics
+NLP_006,1,"Pedido extraviado pelos correios e ninguém resolveu nada.",logistics
+NLP_007,1,"O prazo de entrega não foi cumprido, muito decepcionado com o atraso.",logistics
+NLP_008,2,"Demorou demais para ser enviado, o envio ficou parado por dias.",logistics
+NLP_009,1,"Nunca chegou, a entrega falhou e continuo esperando até agora.",logistics
+NLP_010,2,"Frete caro e mesmo assim a entrega atrasou bastante.",logistics
+NLP_011,1,"Produto veio quebrado e totalmente diferente do anúncio.",product_quality
+NLP_012,1,"Qualidade péssima, o material é frágil e quebrou no primeiro uso.",product_quality
+NLP_013,2,"Produto com defeito, não funciona como deveria funcionar.",product_quality
+NLP_014,1,"Veio danificado e mal embalado, produto inutilizável.",product_quality
+NLP_015,2,"A qualidade do produto é muito ruim para o preço cobrado.",product_quality
+NLP_016,1,"Item falsificado, não corresponde à descrição do produto.",product_quality
+NLP_017,2,"Produto riscado e com peças faltando dentro da caixa.",product_quality
+NLP_018,1,"O vendedor não responde as mensagens, atendimento horrível.",seller_service
+NLP_019,1,"Péssimo atendimento, pedi a troca e fui ignorado pelo vendedor.",seller_service
+NLP_020,2,"Vendedor enviou o item errado e não resolveu o problema.",seller_service
+NLP_021,1,"Cancelaram meu pedido sem aviso, nenhum suporte da loja.",seller_service
+NLP_022,2,"A nota fiscal nunca foi enviada, descaso total do vendedor.",seller_service
+NLP_023,1,"Produto ruim e ainda por cima chegou atrasado, tudo errado.",mixed
+NLP_024,2,"Atrasou a entrega e o produto veio com defeito, experiência péssima.",mixed
+NLP_025,3,"Produto razoável, entrega um pouco atrasada mas nada grave.",mixed
+NLP_026,3,"Cumpre o que promete, nada excepcional.",none
+NLP_027,3,"Chegou no prazo, porém a embalagem estava amassada.",mixed
+NLP_028,3,"Produto ok pelo preço, esperava um pouco mais de qualidade.",product_quality
+NLP_029,3,"Entrega dentro do prazo mas o produto é bem simples.",none
+NLP_030,3,"Mediano, atende o básico do que eu precisava.",none
+NLP_031,3,"Bom produto porém o frete foi caro demais.",logistics
+NLP_032,3,"Demorou um pouco mas chegou certinho.",logistics
+NLP_033,3,"Nem bom nem ruim, produto comum.",none
+NLP_034,3,"Recebi o pedido, ainda estou testando o produto.",none
+NLP_035,3,"Atendimento razoável, resolveram depois de eu insistir.",seller_service
+NLP_036,3,"Produto conforme descrito, entrega poderia ser mais rápida.",logistics
+NLP_037,3,"Serve para o uso, mas o acabamento deixa a desejar.",product_quality
+NLP_038,3,"Chegou tudo certo, apenas o prazo foi maior que o esperado.",logistics
+NLP_039,3,"Preço justo, qualidade mediana.",product_quality
+NLP_040,3,"Sem problemas com a compra, experiência normal.",none
+NLP_041,3,"O produto é bonito mas menor do que eu imaginava.",product_quality
+NLP_042,3,"Entrega correta, vendedor pouco comunicativo.",seller_service
+NLP_043,3,"Funciona, mas não é bem o que eu esperava pela descrição.",product_quality
+NLP_044,3,"Regular, já comprei melhores em outras lojas.",none
+NLP_045,3,"Chegou antes do prazo porém faltou uma peça pequena.",mixed
+NLP_046,3,"Produto aceitável, embalagem bem simples.",product_quality
+NLP_047,3,"Tudo normal, sem reclamações e sem elogios.",none
+NLP_048,3,"Razoável, o prazo de entrega foi cumprido na média.",none
+NLP_049,5,"Produto excelente, chegou antes do prazo previsto.",none
+NLP_050,5,"Entrega super rápida e produto de ótima qualidade.",none
+NLP_051,5,"Adorei, muito bem embalado e chegou rapidinho.",none
+NLP_052,4,"Bom produto, entrega no prazo combinado.",none
+NLP_053,5,"Perfeito, recomendo a loja e o vendedor.",none
+NLP_054,5,"Chegou muito antes do esperado, produto impecável.",none
+NLP_055,4,"Gostei bastante, o atendimento do vendedor foi ótimo.",none
+NLP_056,5,"Qualidade excelente pelo preço, superou minhas expectativas.",none
+NLP_057,5,"Entrega rápida, produto original e bem cuidado.",none
+NLP_058,4,"Produto bom e entrega dentro do prazo, sem problemas.",none
+NLP_059,5,"Maravilhoso, chegou antes e funcionou perfeitamente.",none
+NLP_060,5,"Vendedor atencioso, respondeu todas as minhas dúvidas.",none
+NLP_061,4,"Muito satisfeito com a compra, recomendo bastante.",none
+NLP_062,5,"Produto de primeira qualidade, entrega pontual.",none
+NLP_063,5,"Comprei de novo, sempre chega rápido e bem embalado.",none
+NLP_064,4,"Atendeu minhas expectativas, boa qualidade e bom preço.",none
+NLP_065,5,"Chegou antes do prazo e o produto é lindo.",none
+NLP_066,4,"Entrega antecipada, produto conforme o anúncio.",none
+NLP_067,5,"Excelente vendedor, envio imediato e produto perfeito.",none
+NLP_068,5,"Amei a compra, qualidade ótima e frete barato.",none
+NLP_069,4,"Produto conforme descrito, chegou certinho no prazo.",none
+NLP_070,5,"Rápido, seguro e produto excelente. Nota dez.",none
+NLP_071,4,"Boa compra, entrega tranquila e produto de qualidade.",none
+NLP_072,5,"Tudo perfeito, chegou muito rápido e bem protegido.",none

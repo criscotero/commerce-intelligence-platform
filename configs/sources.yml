@@ -1,0 +1,331 @@
+# ---------------------------------------------------------------------------
+# Source dataset contracts: Olist Brazilian E-Commerce Public Dataset.
+#
+# This file is the single declarative description of what we expect to receive
+# from the source. It drives three things at runtime:
+#   1. `commerce data validate` - schema, key and value checks before loading
+#   2. `commerce warehouse load` - typed load into the raw schema
+#   3. docs/data-dictionary/sources.md - generated-by-hand but checked in CI
+#
+# Scope note: this is Brazilian marketplace data (2016-2018) from a single
+# marketplace operator. It is not a sample of Latin American e-commerce and
+# must not be described as one.
+#
+# Type vocabulary: string | integer | float | timestamp | date
+# `severity` on a rule: fatal (abort the pipeline) | warning (record and go on)
+# ---------------------------------------------------------------------------
+
+dataset:
+  name: olist_brazilian_ecommerce
+  publisher: Olist
+  source_url: https://www.kaggle.com/datasets/olistbr/brazilian-ecommerce
+  license: CC BY-NC-SA 4.0
+  geography: Brazil
+  period: 2016-09 .. 2018-10
+  distributed_with_repo: false
+  notes: >-
+    Raw CSVs are never committed. `scripts/fetch_olist.sh` documents how to place
+    them under $COMMERCE_RAW_DIR. The repository is fully runnable without them
+    via the fixture dataset in tests/fixtures/olist_mini.
+
+defaults:
+  encoding: utf-8
+  delimiter: ","
+  null_values: ["", "NA", "null", "NULL"]
+
+# ---------------------------------------------------------------------------
+# SEVERITY TRIAGE - 2026-08-11, against the full Kaggle export
+#
+# Reproduce with:  uv run commerce data triage --source data/raw/olist
+#
+# Outcome: 7 findings, 0 fatal, 7 warning. NO severity was changed.
+#
+# That is the finding, not an absence of one. Every rule classified fatal -
+# primary key uniqueness, all six foreign keys, review score domain, negative
+# prices and payments, delivery-before-purchase, order status and payment type
+# domains, type castability - returned ZERO failing rows across 1.45M source
+# rows. The export is materially cleaner than the contracts assumed it might be.
+#
+# Every rule classified warning fired at a volume consistent with it being a
+# property of the export rather than a defect: the largest is 58.73% (reviews
+# without free text, which is what the dataset *is*), and the rest are all
+# under 0.08%. Promoting any of them would block a load over between 8 and 74
+# rows; demoting any would stop counting something worth counting.
+#
+# Per-rule evidence is recorded on each rule below as `observed` / `decision`.
+# ---------------------------------------------------------------------------
+triage:
+  performed_on: 2026-08-11
+  source: data/raw/olist
+  source_rows_total: 1455416
+  findings: 7
+  fatal: 0
+  warning: 7
+  severities_changed: none
+  note: >-
+    Re-run this triage whenever the source export is refreshed. A rule that
+    starts firing at a materially different volume is a signal about the
+    upstream extract, and the severity decision should be revisited against the
+    new counts rather than inherited from this run.
+
+sources:
+  # -------------------------------------------------------------------------
+  customers:
+    file: olist_customers_dataset.csv
+    raw_table: raw_customers
+    description: >-
+      One row per customer *record created for an order*. `customer_id` is
+      order-scoped and is NOT a person; `customer_unique_id` is the stable
+      person key. Conflating the two overstates the customer count.
+    primary_key: [customer_id]
+    columns:
+      customer_id:              { type: string,  nullable: false, unique: true }
+      customer_unique_id:       { type: string,  nullable: false }
+      customer_zip_code_prefix: { type: string,  nullable: false, pad_zeros: 5 }
+      customer_city:            { type: string,  nullable: false }
+      customer_state:           { type: string,  nullable: false, max_length: 2 }
+    row_count_expectation: { min: 1, max: 200000 }
+
+  # -------------------------------------------------------------------------
+  geolocation:
+    file: olist_geolocation_dataset.csv
+    raw_table: raw_geolocation
+    description: >-
+      Latitude/longitude samples per zip code prefix. MANY rows per prefix -
+      this table has no natural primary key and is the single largest fan-out
+      risk in the dataset. It must be aggregated to one row per prefix before
+      being joined to anything.
+    primary_key: []           # intentionally none; see dim_geography
+    fan_out_risk: high
+    columns:
+      geolocation_zip_code_prefix: { type: string, nullable: false, pad_zeros: 5 }
+      # Brazil's bounding box. The real export genuinely contains coordinates
+      # outside it (capture errors), and stg_geolocation filters them before the
+      # centroid is taken - so this is a warning we want counted, not a blocker.
+      # Confirmed 2026-08-11: 29 lat and 26 lng rows out of 1,000,163 (0.003%).
+      # Left at warning - they are real capture errors, but staging already
+      # excludes them from the centroid, so the only thing promoting this would
+      # achieve is refusing to load a million good rows over 29 bad ones.
+      geolocation_lat:             { type: float,  nullable: false, min: -35.0, max: 6.0,
+                                     severity: warning,
+                                     note: "29 of 1,000,163 out of bounds (2026-08-11)" }
+      geolocation_lng:             { type: float,  nullable: false, min: -75.0, max: -32.0,
+                                     severity: warning,
+                                     note: "26 of 1,000,163 out of bounds (2026-08-11)" }
+      geolocation_city:            { type: string, nullable: false }
+      geolocation_state:           { type: string, nullable: false, max_length: 2 }
+
+  # -------------------------------------------------------------------------
+  orders:
+    file: olist_orders_dataset.csv
+    raw_table: raw_orders
+    description: One row per order. The spine of the entire warehouse.
+    primary_key: [order_id]
+    columns:
+      order_id:                      { type: string,    nullable: false, unique: true }
+      customer_id:                   { type: string,    nullable: false }
+      order_status:                  { type: string,    nullable: false,
+                                       accepted_values: [created, approved, invoiced, processing,
+                                                         shipped, delivered, unavailable, canceled] }
+      order_purchase_timestamp:      { type: timestamp, nullable: false }
+      order_approved_at:             { type: timestamp, nullable: true }
+      order_delivered_carrier_date:  { type: timestamp, nullable: true }
+      order_delivered_customer_date: { type: timestamp, nullable: true }
+      order_estimated_delivery_date: { type: timestamp, nullable: false }
+    foreign_keys:
+      - { column: customer_id, references: customers.customer_id, severity: fatal }
+    rules:
+      - name: delivery_not_before_purchase
+        description: A customer delivery timestamp earlier than the purchase timestamp is impossible.
+        severity: fatal
+        observed: "0 of 99,441 rows (2026-08-11)"
+        decision: >-
+          Kept fatal. It never fires on this export, so it costs nothing, and a
+          delivery preceding its own purchase would mean the timestamps had been
+          corrupted upstream - which invalidates every delivery metric the
+          platform publishes. Exactly the case where stopping is correct.
+      - name: delivered_orders_have_delivery_date
+        description: >-
+          order_status = 'delivered' with a NULL order_delivered_customer_date.
+          Present in the real dataset; such orders are excluded from
+          delivery-duration metrics rather than imputed.
+        severity: warning
+        observed: "8 of 99,441 rows, 0.008% (2026-08-11)"
+        decision: >-
+          Kept warning. Eight rows. `is_delivered` already requires a non-NULL
+          timestamp so these drop out of duration metrics automatically, and
+          `fact_orders.has_missing_delivery_timestamp` keeps them countable.
+          Promoting to fatal would block a 99,441-row load over 8 rows.
+      - name: approval_not_before_purchase
+        severity: warning
+        observed: "0 of 99,441 rows (2026-08-11)"
+        decision: >-
+          Kept warning. Never fires. Unlike a bad delivery timestamp this would
+          not invalidate any published metric - nothing downstream reads
+          order_approved_at - so fatal would be disproportionate.
+
+  # -------------------------------------------------------------------------
+  order_items:
+    file: olist_order_items_dataset.csv
+    raw_table: raw_order_items
+    description: >-
+      One row per item line within an order. `order_item_id` is a sequence
+      *within* the order, not a global id - the key is composite. This is the
+      only table carrying `price` and `freight_value`.
+    primary_key: [order_id, order_item_id]
+    fan_out_risk: high
+    columns:
+      order_id:            { type: string,    nullable: false }
+      order_item_id:       { type: integer,   nullable: false, min: 1 }
+      product_id:          { type: string,    nullable: false }
+      seller_id:           { type: string,    nullable: false }
+      shipping_limit_date: { type: timestamp, nullable: false }
+      price:               { type: float,     nullable: false, min: 0.0 }
+      freight_value:       { type: float,     nullable: false, min: 0.0 }
+    foreign_keys:
+      - { column: order_id,   references: orders.order_id,     severity: fatal }
+      - { column: product_id, references: products.product_id, severity: fatal }
+      - { column: seller_id,  references: sellers.seller_id,   severity: fatal }
+
+  # -------------------------------------------------------------------------
+  order_payments:
+    file: olist_order_payments_dataset.csv
+    raw_table: raw_order_payments
+    description: >-
+      One row per payment transaction on an order. An order can be settled with
+      several instruments (e.g. voucher + credit card), so this table is 1:N
+      against orders and must never be joined directly to order_items.
+    primary_key: [order_id, payment_sequential]
+    fan_out_risk: high
+    columns:
+      order_id:             { type: string,  nullable: false }
+      payment_sequential:   { type: integer, nullable: false, min: 1 }
+      payment_type:         { type: string,  nullable: false,
+                              accepted_values: [credit_card, boleto, voucher, debit_card, not_defined] }
+      payment_installments: { type: integer, nullable: false, min: 0 }
+      payment_value:        { type: float,   nullable: false, min: 0.0 }
+    foreign_keys:
+      - { column: order_id, references: orders.order_id, severity: fatal }
+    rules:
+      - name: payment_value_non_negative
+        severity: fatal
+        observed: "0 of 103,886 rows (2026-08-11)"
+        decision: >-
+          Kept fatal. Never fires. A negative payment would silently reduce a
+          SUM that the platform publishes as a headline figure, and there is no
+          legitimate reading of it in this dataset - there is no refund or
+          chargeback concept here for it to represent.
+      - name: zero_value_payment
+        description: payment_value = 0 occurs for fully-voucher-covered lines; kept, flagged.
+        severity: warning
+        observed: "9 of 103,886 rows, 0.009% (2026-08-11)"
+        decision: >-
+          Kept warning. Nine rows, and zero is a legitimate value: the order was
+          fully covered by a voucher. Flagged rather than filtered because it
+          makes payment_value and GMV diverge for those orders, which a reader
+          reconciling the two needs to be able to see.
+
+  # -------------------------------------------------------------------------
+  order_reviews:
+    file: olist_order_reviews_dataset.csv
+    raw_table: raw_order_reviews
+    description: >-
+      Customer satisfaction survey responses. `review_id` is NOT unique in the
+      published dataset (the same review row can appear against more than one
+      order, and an order can receive more than one review), so the working
+      grain is (review_id, order_id). Comment fields are free text in Brazilian
+      Portuguese and are frequently empty.
+    primary_key: [review_id, order_id]
+    columns:
+      review_id:               { type: string,    nullable: false }
+      order_id:                { type: string,    nullable: false }
+      review_score:            { type: integer,   nullable: false, accepted_values: [1, 2, 3, 4, 5] }
+      review_comment_title:    { type: string,    nullable: true }
+      review_comment_message:  { type: string,    nullable: true }
+      review_creation_date:    { type: timestamp, nullable: false }
+      review_answer_timestamp: { type: timestamp, nullable: false }
+    foreign_keys:
+      - { column: order_id, references: orders.order_id, severity: fatal }
+    rules:
+      - name: review_score_in_range
+        severity: fatal
+        observed: "0 of 99,224 rows (2026-08-11)"
+        decision: >-
+          Kept fatal. Never fires. The 1-5 domain is load-bearing: the 1-2
+          negative cut drives negative_review_rate, the NLP label mapping and
+          the gmv_at_risk flag. An out-of-domain score would land in whichever
+          bucket the CASE expression happened to catch, silently.
+      - name: review_before_purchase
+        severity: warning
+        observed: "74 of 99,224 rows, 0.075% (2026-08-11)"
+        decision: >-
+          Kept warning, but this is a genuine defect rather than a property of
+          the export - a review cannot predate the order it reviews. It stays a
+          warning because it breaks nothing: the only affected column is
+          `days_from_delivery_to_review`, which simply goes negative and is not
+          used by any published metric. 74 rows is not worth blocking a load,
+          but the count is worth watching - if it grows, the review export has
+          drifted out of alignment with the order export.
+      - name: empty_comment_message
+        description: The majority of real reviews have no free text; expected, not an error.
+        severity: warning
+        observed: "58,274 of 99,224 rows, 58.73% (2026-08-11)"
+        decision: >-
+          Kept warning despite being by far the largest finding, because it is
+          the defining shape of the corpus rather than a fault in it. Its real
+          job is to publish the denominator for the NLP work: 40,977 reviews
+          carry usable text, and any claim about "the review corpus" that
+          implies 99,224 is overstating its evidence by a factor of 2.4.
+
+  # -------------------------------------------------------------------------
+  products:
+    file: olist_products_dataset.csv
+    raw_table: raw_products
+    description: >-
+      Product catalogue. Category names are Brazilian Portuguese slugs and are
+      NULL for a small number of products.
+    primary_key: [product_id]
+    columns:
+      product_id:                 { type: string,  nullable: false, unique: true }
+      product_category_name:      { type: string,  nullable: true }
+      product_name_lenght:        { type: integer, nullable: true, min: 0 }   # sic: misspelled at source
+      product_description_lenght: { type: integer, nullable: true, min: 0 }   # sic
+      product_photos_qty:         { type: integer, nullable: true, min: 0 }
+      product_weight_g:           { type: float,   nullable: true, min: 0 }
+      product_length_cm:          { type: float,   nullable: true, min: 0 }
+      product_height_cm:          { type: float,   nullable: true, min: 0 }
+      product_width_cm:           { type: float,   nullable: true, min: 0 }
+    rules:
+      - name: unknown_category_mapping
+        description: >-
+          product_category_name with no row in product_category_translation.
+          Kept and flagged downstream rather than dropped.
+        severity: warning
+        observed: "13 of 32,951 rows, 0.039% (2026-08-11)"
+        decision: >-
+          Kept warning. The translation table ships incomplete by design, so
+          this is a property of the source. dim_category keeps the untranslated
+          slug with is_translated = FALSE; an inner join here would drop those
+          products and understate their categories' GMV with no visible symptom.
+
+  # -------------------------------------------------------------------------
+  sellers:
+    file: olist_sellers_dataset.csv
+    raw_table: raw_sellers
+    description: One row per marketplace seller.
+    primary_key: [seller_id]
+    columns:
+      seller_id:              { type: string, nullable: false, unique: true }
+      seller_zip_code_prefix: { type: string, nullable: false, pad_zeros: 5 }
+      seller_city:            { type: string, nullable: false }
+      seller_state:           { type: string, nullable: false, max_length: 2 }
+
+  # -------------------------------------------------------------------------
+  product_category_translation:
+    file: product_category_name_translation.csv
+    raw_table: raw_product_category_translation
+    description: Portuguese -> English category slug lookup. Incomplete by design.
+    primary_key: [product_category_name]
+    columns:
+      product_category_name:         { type: string, nullable: false, unique: true }
+      product_category_name_english: { type: string, nullable: false }

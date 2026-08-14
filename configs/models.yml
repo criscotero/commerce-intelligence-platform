@@ -1,0 +1,101 @@
+# ---------------------------------------------------------------------------
+# Model routing table.
+#
+# Every LLM call in this repository names a *task* from this file. No module
+# hardcodes a model id, a token ceiling or a timeout: `commerce_intelligence.ai
+# .llm.routing` resolves a task name to the profile below and the client applies
+# it. That means the answer to "which model ran, at what settings, for how much"
+# is a config diff rather than a code search (ADR-0013).
+#
+# Routing is deterministic and by task, not by model-chosen delegation. The
+# expensive model authors SQL because that step reasons over a 46-document
+# catalogue and a wrong answer is a wrong business number. The cheap model does
+# bounded extraction from short review text because the schema does the
+# constraining and the volume is ~100x higher. Measured cost per operation is in
+# docs/ai-system-design.md#cost.
+#
+# `prices` is what the cost estimator multiplies token counts by. It is a
+# published-list-price snapshot, taken on the date below - it is not fetched at
+# runtime, so treat reported cost as an estimate, not a bill.
+# ---------------------------------------------------------------------------
+
+version: 1
+
+# USD per 1,000,000 tokens. Snapshot date: 2026-06-24.
+prices:
+  claude-opus-5:
+    input_per_mtok: 5.00
+    output_per_mtok: 25.00
+  claude-sonnet-5:
+    input_per_mtok: 3.00
+    output_per_mtok: 15.00
+  claude-haiku-4-5:
+    input_per_mtok: 1.00
+    output_per_mtok: 5.00
+
+# Applied to every task unless the task overrides it.
+defaults:
+  provider: anthropic
+  timeout_seconds: 60.0
+  max_retries: 2
+  max_output_tokens: 4096
+
+tasks:
+  # -------------------------------------------------------------------------
+  # Natural language -> SQL over the governed warehouse.
+  # -------------------------------------------------------------------------
+  sql_authoring:
+    model: claude-opus-5
+    max_output_tokens: 8192
+    timeout_seconds: 90.0
+    # Adaptive thinking is on by default on this model; `effort` is the depth
+    # control. `high` is the starting point, not a tuned value: the retrieved
+    # catalogue already narrows the search space. `scripts/benchmark.py --sweep
+    # effort` runs the comparison against the golden set; it needs an API key,
+    # so no effort sweep has been run in this repository yet.
+    effort: high
+    reason: >-
+      Authoring SQL against a 25-model star schema means reasoning about grain
+      and fan-out, which is exactly where a cheaper model produces
+      plausible-but-wrong joins. A wrong join here does not fail loudly; it
+      silently multiplies GMV. Correctness outranks cost on this call.
+
+  sql_repair:
+    model: claude-opus-5
+    max_output_tokens: 4096
+    timeout_seconds: 60.0
+    effort: medium
+    reason: >-
+      One bounded repair attempt, handed the guardrail's structured rejection
+      reason. Lower effort than authoring because the task is narrow: fix a
+      named violation in SQL that already exists.
+
+  # -------------------------------------------------------------------------
+  # Review triage. Only reviews the deterministic tagger could not resolve
+  # reach this task at all - see `configs/app.yml` escalation thresholds.
+  # -------------------------------------------------------------------------
+  review_extraction:
+    model: claude-haiku-4-5
+    max_output_tokens: 1024
+    timeout_seconds: 30.0
+    reason: >-
+      Bounded aspect extraction from a review under 1,000 characters, into a
+      closed schema whose theme values are a fixed enum. The schema does the
+      constraining, so model capability is not the limiting factor; volume is.
+      Even after the deterministic router filters out 93.2% of the corpus, this
+      is still the highest-frequency call in the system - 6,733 calls over the
+      99,224-review export, against 3 per analytical question.
+
+  # -------------------------------------------------------------------------
+  # Evaluation only. Never called from a request path.
+  # -------------------------------------------------------------------------
+  answer_judge:
+    model: claude-opus-5
+    max_output_tokens: 2048
+    timeout_seconds: 60.0
+    effort: medium
+    reason: >-
+      LLM-as-judge for the groundedness rubric in evals/. Deliberately the
+      strongest available model, because a weak judge produces evaluation
+      numbers that are worse than having none. Its documented limitations are in
+      docs/evaluation.md#llm-as-judge.

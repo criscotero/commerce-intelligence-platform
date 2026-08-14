@@ -1,0 +1,6 @@
+customer_id,customer_unique_id,customer_zip_code_prefix,customer_city,customer_state
+CUST_D01,PERSON_D01,01310,sao paulo,SP
+CUST_D01,PERSON_D02,01310,sao paulo,SP
+CUST_D02,,20040,rio de janeiro,RJ
+,PERSON_D03,30110,belo horizonte,MG
+CUST_D03,PERSON_D04,80010,curitiba,PR

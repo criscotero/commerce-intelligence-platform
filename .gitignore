@@ -1,0 +1,81 @@
+# ---------------------------------------------------------------------------
+# Data. The Olist dataset is licensed for redistribution but is large and is
+# NOT a build artifact of this repository: it is an external input. Only the
+# tiny hand-authored fixtures under tests/fixtures/ are versioned.
+# ---------------------------------------------------------------------------
+data/raw/*
+data/interim/*
+data/processed/*
+!data/raw/.gitkeep
+!data/interim/.gitkeep
+!data/processed/.gitkeep
+*.csv
+*.parquet
+*.zip
+*.gz
+!tests/fixtures/**/*.csv
+
+# Local analytical databases and PostgreSQL volumes
+*.duckdb
+*.duckdb.wal
+*.db
+*.sqlite3
+docker/postgres/pgdata/
+.volumes/
+
+# Secrets and local environment
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+credentials.json
+secrets/
+
+# Model artifacts and generated reports
+artifacts/
+models/
+reports/
+!docs/**
+*.joblib
+*.pkl
+*.pt
+*.bin
+*.safetensors
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.venv/
+venv/
+.python-version
+
+# Tooling caches
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+coverage.xml
+htmlcov/
+.hypothesis/
+
+# Notebooks: keep sources, drop execution noise
+.ipynb_checkpoints/
+notebooks/**/*.nbconvert.ipynb
+
+# Editors / OS
+.DS_Store
+.idea/
+.vscode/
+*.swp
+
+# --- AI layer -------------------------------------------------------------
+# Evaluation reports are run artefacts, not source. Regenerate with
+# `uv run python scripts/run_evals.py --json <path>`.
+evals/reports/
+*.evals.json
+# Recorded provider exchanges may embed request content.
+tests/fixtures/cassettes/

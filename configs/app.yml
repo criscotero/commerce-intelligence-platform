@@ -1,0 +1,104 @@
+# ---------------------------------------------------------------------------
+# Application policy for the AI layer.
+#
+# Everything here is a deterministic control around a probabilistic model:
+# when to call one at all, how many times, how much it may spend, and what the
+# system does when the answer does not arrive. None of these decisions is
+# delegated to the model (ADR-0014).
+# ---------------------------------------------------------------------------
+
+version: 1
+
+ask:
+  # The NL->SQL workflow is a fixed pipeline, not an agent loop:
+  #   retrieve -> author -> validate -> (repair once) -> execute -> answer
+  # `max_repair_attempts: 1` is the entire iteration budget, and it is a ceiling
+  # rather than a tuned value: the guardrail hands back a specific, structured
+  # violation, so a fix that does not land on the first retry is unlikely to
+  # land on the third, and an unbounded loop is how these systems burn a token
+  # budget on a question they were never going to answer. ADR-0015 records why
+  # this is a fixed workflow rather than an agent.
+  max_repair_attempts: 1
+
+  # Rows returned to the caller. Also injected as a hard LIMIT into the
+  # validated SQL, so a model-authored `SELECT *` over fact_order_items cannot
+  # pull 112k rows into a JSON response.
+  default_row_limit: 50
+  max_row_limit: 500
+
+  # Wall-clock ceiling for the whole workflow, including retrieval, both model
+  # calls and warehouse execution. Past this the request fails with a 504 rather
+  # than holding a connection open.
+  total_timeout_seconds: 180.0
+
+  # Statement timeout applied to the generated SQL itself. A syntactically valid
+  # query can still be a cross join; the guardrail cannot always tell, so the
+  # database is given the last word.
+  sql_timeout_seconds: 30.0
+
+triage:
+  # ESCALATION POLICY - the cost story of this system.
+  #
+  # The lexicon tagger and the TF-IDF baseline already run over every review at
+  # zero marginal cost. A review reaches the LLM only when both of them are
+  # uncertain about it. Everything else is answered by code.
+  #
+  # A review escalates when ANY of:
+  #   * the tagger's confidence is in `escalate_confidences` (it found competing
+  #     themes, or is leaning on operational facts rather than on the text);
+  #   * the baseline's top-class probability is below `min_baseline_confidence`;
+  #   * the customer is dissatisfied but no lexicon stem matched at all - an
+  #     unhappy review phrased in vocabulary the lexicon does not cover, which
+  #     is the highest-value escalation available.
+  #
+  # MEASURED over the full Olist review export (99,224 rows), no API calls:
+  #
+  #     escalated         6,733  (6.79%)
+  #     resolved locally 92,491
+  #     of the escalations: 4,381 unmatched complaints, 2,352 tagger-uncertain
+  #     routing avoids 93.2% of the calls a naive design would make
+  #
+  # Reproduce with:
+  #   uv run python scripts/benchmark.py triage-rate \
+  #     --corpus data/raw/olist/olist_order_reviews_dataset.csv
+  #
+  # The router is pure code, so the cost of changing these thresholds is
+  # knowable before it is paid rather than discovered on an invoice.
+  escalate_confidences:
+    - ambiguous
+    - weak
+  min_baseline_confidence: 0.60
+
+  # Reviews per batch when triaging a corpus offline. Bounded so a run over the
+  # full dataset cannot issue 40,977 concurrent requests.
+  batch_size: 32
+  max_concurrency: 4
+
+  # Reviews longer than this are truncated before being sent. Olist review
+  # comments have a p99 under 500 characters; anything far above that is a
+  # paste, and a paste is the most likely prompt-injection vehicle in this
+  # corpus.
+  max_review_chars: 1000
+
+fallback:
+  # What the system returns when the model is unavailable, rate-limited, or
+  # returns output that fails schema validation twice.
+  #
+  # `deterministic` means: fall back to the lexicon tagger's own answer for
+  # triage, and to the named-query catalogue for ask. Both are worse answers.
+  # Neither is a fabricated one, and both are labelled as degraded in the
+  # response so a caller can tell.
+  mode: deterministic
+  label_degraded_responses: true
+
+security:
+  # Retrieved documents and user review text are untrusted input (docs/security.md).
+  # These are the deterministic checks; the prompt's own delimiting is defence in
+  # depth, not the control.
+  max_question_chars: 500
+  reject_control_characters: true
+  # Redacted from structured logs before they are written, never from the model
+  # request itself - the model needs the text to do its job.
+  redact_log_fields:
+    - review_text
+    - question

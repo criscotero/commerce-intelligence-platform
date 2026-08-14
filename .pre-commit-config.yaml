@@ -1,0 +1,63 @@
+repos:
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v4.6.0
+    hooks:
+      - id: check-added-large-files
+        args: ["--maxkb=256"]
+        # uv.lock is ~470 KB and must be committed: it is the reproducibility
+        # guarantee `uv sync --locked` and the Docker build depend on. It is the
+        # single exception, and scripts/check_no_raw_data.py allows it by name
+        # for the same reason. The 256 KB limit still applies to everything else.
+        exclude: ^uv\.lock$
+      - id: check-merge-conflict
+      - id: check-yaml
+      - id: check-toml
+      - id: end-of-file-fixer
+      - id: trailing-whitespace
+      - id: detect-private-key
+      - id: no-commit-to-branch
+        args: ["--branch", "main"]
+
+  # Ruff and mypy run from the project environment, not from independently
+  # pinned copies. Mirrored hooks pin their own tool version, which drifts from
+  # the one in uv.lock: the mirror's ruff 0.6.9 and the project's ruff 0.16.2
+  # format the same file differently, so `pre-commit run` and `ruff format
+  # --check` reformat each other forever. Mirrored mypy has the same problem in
+  # a worse form - it resolves an isolated venv without fastapi, typer,
+  # sqlalchemy or pytest, and reports ~50 import errors that do not exist.
+  #
+  # Routing both through `uv run` makes uv.lock the single source of truth for
+  # the toolchain across local, pre-commit and CI.
+  - repo: local
+    hooks:
+      - id: ruff-check
+        name: ruff check
+        entry: uv run ruff check --fix --force-exclude
+        language: system
+        types_or: [python, pyi]
+        require_serial: true
+      - id: ruff-format
+        name: ruff format
+        entry: uv run ruff format --force-exclude
+        language: system
+        types_or: [python, pyi]
+        require_serial: true
+      - id: mypy
+        name: mypy
+        entry: uv run mypy
+        language: system
+        pass_filenames: false
+        types_or: [python, pyi]
+
+  - repo: https://github.com/kynan/nbstripout
+    rev: 0.7.1
+    hooks:
+      - id: nbstripout
+
+  - repo: local
+    hooks:
+      - id: no-raw-data
+        name: block raw dataset files from being committed
+        entry: python scripts/check_no_raw_data.py
+        language: system
+        pass_filenames: true

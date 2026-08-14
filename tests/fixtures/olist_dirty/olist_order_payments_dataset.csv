@@ -1,0 +1,5 @@
+order_id,payment_sequential,payment_type,payment_installments,payment_value
+ORD_D01,1,credit_card,1,110.00
+ORD_D02,1,pix,1,55.00
+ORD_D05,1,boleto,1,-88.00
+ORD_MISSING,1,credit_card,1,28.00

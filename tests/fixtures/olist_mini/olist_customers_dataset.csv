@@ -1,0 +1,13 @@
+customer_id,customer_unique_id,customer_zip_code_prefix,customer_city,customer_state
+CUST_0001,PERSON_001,01310,sao paulo,SP
+CUST_0002,PERSON_002,20040,rio de janeiro,RJ
+CUST_0003,PERSON_003,30110,belo horizonte,MG
+CUST_0004,PERSON_004,80010,curitiba,PR
+CUST_0005,PERSON_005,66010,belem,PA
+CUST_0006,PERSON_001,01310,sao paulo,SP
+CUST_0007,PERSON_006,40010,salvador,BA
+CUST_0008,PERSON_007,69010,manaus,AM
+CUST_0009,PERSON_008,90010,porto alegre,RS
+CUST_0010,PERSON_009,01310,sao paulo,SP
+CUST_0011,PERSON_002,20040,rio de janeiro,RJ
+CUST_0012,PERSON_010,29010,vitoria,ES

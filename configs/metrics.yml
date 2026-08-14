@@ -1,0 +1,236 @@
+# ---------------------------------------------------------------------------
+# Metric contracts.
+#
+# Every number this platform publishes is defined exactly once, here, and is
+# computed from the model named in `source_model` at the grain named in
+# `grain`. Application code, the API and the report all read these definitions;
+# docs/metrics/catalog.md is the prose rendering of the same contracts.
+#
+# TERMINOLOGY WARNING (see ADR-0004): the Olist dataset does not contain
+# company-recognised accounting revenue. It contains item prices, freight
+# charges and customer payment transactions. We therefore publish GMV and
+# payment value, never "revenue", in metric names.
+# ---------------------------------------------------------------------------
+
+version: 1
+
+metrics:
+  # ---------------------------- commercial -------------------------------
+  - name: gmv
+    label: Gross Merchandise Value
+    business_definition: >-
+      Total customer-facing value of goods sold, excluding freight. This is the
+      marketplace's transaction volume, not Olist's recognised revenue: the
+      dataset contains no commission, tax, refund, discount or chargeback
+      information, so no accounting revenue figure can be derived from it.
+    technical_definition: SUM(item_price)
+    grain: fact_order_items
+    source_model: warehouse.fact_order_items
+    unit: BRL
+    format: "R$ #,##0.00"
+    edge_cases:
+      - Canceled and unavailable orders still have item rows; the default
+        `valid_order` filter excludes them. Unfiltered GMV is ~1.5% higher.
+      - Freight is deliberately excluded; see `freight_value`.
+    limitations:
+      - No refunds or returns are recorded, so GMV is gross of returns.
+      - No currency field exists; all values are assumed BRL at face value with
+        no inflation adjustment across 2016-2018.
+
+  - name: payment_value
+    label: Total Payment Value
+    business_definition: >-
+      Total value of payment transactions customers actually settled, including
+      freight and installment structure. Differs from GMV + freight by a small
+      residual (vouchers, rounding, partially settled orders).
+    technical_definition: SUM(payment_value)
+    grain: fact_payments
+    source_model: warehouse.fact_payments
+    unit: BRL
+    edge_cases:
+      - An order may have several payment rows; summing after joining to
+        order_items multiplies this figure. See the fan-out regression tests.
+      - Orders with no payment row exist in the real dataset.
+    limitations:
+      - Not equal to GMV. Reporting them interchangeably is a defect.
+
+  - name: order_count
+    label: Orders
+    business_definition: Number of distinct orders placed.
+    technical_definition: COUNT(DISTINCT order_id)
+    grain: fact_orders
+    source_model: warehouse.fact_orders
+    unit: count
+    edge_cases:
+      - Must be computed as COUNT(DISTINCT ...) whenever the query touches an
+        item- or payment-level model, otherwise it counts lines, not orders.
+
+  - name: average_order_value
+    label: Average Order Value (AOV)
+    business_definition: Average merchandise value per order, excluding freight.
+    technical_definition: SUM(item_price) / COUNT(DISTINCT order_id)
+    grain: derived
+    source_model: warehouse.fact_order_items
+    unit: BRL
+    depends_on: [gmv, order_count]
+    edge_cases:
+      - Computed as a ratio of sums, never as an average of per-order averages;
+        the two differ whenever order sizes vary.
+      - Undefined (NULL, not zero) when the order count is zero.
+
+  - name: freight_value
+    label: Freight Charged
+    business_definition: Freight amount charged to the customer on item lines.
+    technical_definition: SUM(freight_value)
+    grain: fact_order_items
+    source_model: warehouse.fact_order_items
+    unit: BRL
+    limitations:
+      - This is freight *charged*, not freight *cost incurred*. The dataset
+        contains no carrier cost, so freight margin cannot be computed.
+
+  - name: freight_to_order_ratio
+    label: Freight-to-Order Ratio
+    business_definition: >-
+      Share of merchandise value represented by freight charges. A structural
+      indicator of logistics burden by geography, category and seller.
+    technical_definition: SUM(freight_value) / NULLIF(SUM(item_price), 0)
+    grain: derived
+    source_model: warehouse.fact_order_items
+    unit: ratio
+    format: "0.0%"
+    edge_cases:
+      - NULLIF guard is mandatory; zero-price item lines exist.
+      - Ratio of sums, not mean of per-line ratios. Per-line ratios are
+        dominated by cheap heavy items and are not comparable.
+
+  # ---------------------------- logistics --------------------------------
+  - name: estimated_delivery_days
+    label: Promised Delivery Duration
+    business_definition: Days between purchase and the delivery date promised at checkout.
+    technical_definition: DATE(order_estimated_delivery_date) - DATE(order_purchase_timestamp)
+    grain: fact_orders
+    source_model: warehouse.fact_orders
+    unit: days
+    edge_cases:
+      - Compared at date granularity, not timestamp; the estimate is a date.
+
+  - name: actual_delivery_days
+    label: Actual Delivery Duration
+    business_definition: Days between purchase and physical delivery to the customer.
+    technical_definition: DATE(order_delivered_customer_date) - DATE(order_purchase_timestamp)
+    grain: fact_orders
+    source_model: warehouse.fact_orders
+    unit: days
+    edge_cases:
+      - NULL for orders not yet (or never) delivered. Excluded, not zero-filled.
+
+  - name: delivery_delay_days
+    label: Delivery Delay
+    business_definition: >-
+      Days late against the promise. Positive = late, negative = early. Defined
+      only for delivered orders with a recorded delivery date.
+    technical_definition: >-
+      DATE(order_delivered_customer_date) - DATE(order_estimated_delivery_date)
+    grain: fact_orders
+    source_model: warehouse.fact_orders
+    unit: days
+    edge_cases:
+      - Sign convention is load-bearing; flipping it inverts every conclusion.
+      - Undelivered orders are NULL. Treating NULL as 0 would make missing
+        deliveries look punctual.
+
+  - name: on_time_delivery_rate
+    label: On-Time Delivery Rate
+    business_definition: >-
+      Share of delivered orders that arrived on or before the promised date.
+    technical_definition: >-
+      COUNT(*) FILTER (WHERE delivery_delay_days <= 0) / NULLIF(COUNT(*), 0)
+      over delivered orders with a delivery date
+    grain: derived
+    source_model: warehouse.fact_orders
+    unit: ratio
+    format: "0.0%"
+    edge_cases:
+      - Delay of exactly 0 counts as on time (same-day arrival meets promise).
+      - Denominator is *delivered* orders only. Including undelivered orders
+        would measure a different thing and must be labelled as such.
+    limitations:
+      - Measures against the promise shown to the customer, which Olist may
+        have padded. A high rate does not by itself mean fast delivery.
+
+  - name: late_delivery_rate
+    label: Late Delivery Rate
+    business_definition: Share of delivered orders that missed the promised date.
+    technical_definition: 1 - on_time_delivery_rate
+    grain: derived
+    source_model: warehouse.fact_orders
+    unit: ratio
+    depends_on: [on_time_delivery_rate]
+
+  # ---------------------------- experience -------------------------------
+  - name: review_score
+    label: Average Review Score
+    business_definition: Mean customer satisfaction score (1-5) for reviewed orders.
+    technical_definition: AVG(review_score)
+    grain: fact_reviews
+    source_model: warehouse.fact_reviews
+    unit: score
+    edge_cases:
+      - Orders can carry more than one review; averaging at order level first
+        and at segment level second gives a different number than a flat mean.
+        The contract is the flat mean over review rows, stated explicitly.
+      - Response is voluntary, so scores are a self-selected sample.
+
+  - name: negative_review_rate
+    label: Negative Review Rate
+    business_definition: Share of reviews scoring 1 or 2 stars.
+    technical_definition: COUNT(*) FILTER (WHERE review_score <= 2) / NULLIF(COUNT(*), 0)
+    grain: derived
+    source_model: warehouse.fact_reviews
+    unit: ratio
+    format: "0.0%"
+    edge_cases:
+      - The 1-2 / 3 / 4-5 cut is a modelling assumption shared with the NLP
+        label mapping; changing one without the other desynchronises them.
+
+  - name: review_response_days
+    label: Review Response Latency
+    business_definition: Days between the review survey being sent and answered.
+    technical_definition: DATE(review_answer_timestamp) - DATE(review_creation_date)
+    grain: fact_reviews
+    source_model: warehouse.fact_reviews
+    unit: days
+
+  # ---------------------------- exposure ---------------------------------
+  - name: gmv_at_risk
+    label: GMV Associated With Poor Experience
+    business_definition: >-
+      Merchandise value of orders that were delivered late OR reviewed at 1-2
+      stars. An exposure measure for prioritisation - it quantifies how much
+      trade is associated with a bad experience, and asserts nothing about how
+      much of it would have been lost or retained.
+    technical_definition: >-
+      SUM(item_price) over orders where is_late = TRUE OR min_review_score <= 2
+    grain: derived
+    source_model: marts.mart_order_experience
+    unit: BRL
+    limitations:
+      - Association only. This is not churn, not lost revenue, and not a
+        counterfactual. Presenting it as "revenue lost" is a misuse.
+      - The two conditions overlap; the metric deliberately deduplicates at
+        order level rather than summing the two populations.
+
+# ---------------------------------------------------------------------------
+# Shared filters, so that "valid order" means one thing everywhere.
+# ---------------------------------------------------------------------------
+filters:
+  valid_order:
+    description: Orders in a commercially completed or in-flight state.
+    predicate: "order_status NOT IN ('canceled', 'unavailable')"
+  delivered_order:
+    description: Orders with a confirmed physical delivery timestamp.
+    predicate: "order_status = 'delivered' AND order_delivered_customer_date IS NOT NULL"
+  reviewed_order:
+    description: Orders with at least one review response.
+    predicate: "review_count > 0"

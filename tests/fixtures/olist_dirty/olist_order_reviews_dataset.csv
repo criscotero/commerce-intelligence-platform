@@ -1,0 +1,6 @@
+review_id,order_id,review_score,review_comment_title,review_comment_message,review_creation_date,review_answer_timestamp
+REV_D01,ORD_D01,5,,"Tudo certo com a entrega.",2017-05-11 00:00:00,2017-05-12 09:00:00
+REV_D02,ORD_D02,7,,"Nota invalida no arquivo de origem.",2017-06-21 00:00:00,2017-06-22 09:00:00
+REV_D03,ORD_D05,0,,"Outra nota invalida.",2017-09-10 00:00:00,2017-09-11 09:00:00
+REV_D04,ORD_MISSING,3,,"Pedido inexistente.",2017-07-10 00:00:00,2017-07-11 09:00:00
+REV_D05,ORD_D01,4,,"Resposta anterior a criacao.",2017-05-20 00:00:00,2017-05-15 09:00:00

@@ -1,0 +1,273 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  UV_VERSION: "0.8.19"
+  # CI never has the real dataset. Everything below runs on the committed
+  # fixtures, which is the point of having them.
+  COMMERCE_RAW_DIR: tests/fixtures/olist_mini
+  # CI never has provider credentials either. The AI layer falls back to its
+  # stub transport, so retrieval, the guardrails, the router, every workflow
+  # branch and three of the four evaluation suites run here for free
+  # (ADR-0016). The generation suites report as skipped and are never stubbed.
+  COMMERCE_AI_ENABLED: "false"
+
+jobs:
+  quality:
+    name: Lint, types, unit tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v3
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+
+      - name: Install dependencies
+        run: uv sync --locked --all-groups
+
+      - name: Ruff format check
+        run: uv run ruff format --check .
+
+      - name: Ruff lint
+        run: uv run ruff check --output-format=github .
+
+      - name: mypy
+        run: uv run mypy
+
+      - name: Unit tests
+        run: uv run pytest -m unit --cov --cov-report=term-missing --cov-report=xml
+
+      - name: Upload coverage
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-xml
+          path: coverage.xml
+          if-no-files-found: warn
+
+  duckdb:
+    name: Warehouse on DuckDB
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v3
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+
+      - run: uv sync --locked --all-groups
+
+      - name: Validate source contracts
+        run: uv run commerce data validate --source tests/fixtures/olist_mini
+
+      - name: Load, build, assert
+        env:
+          COMMERCE_WAREHOUSE_BACKEND: duckdb
+          COMMERCE_DUCKDB_PATH: ${{ runner.temp }}/ci.duckdb
+        run: |
+          uv run commerce warehouse load --source tests/fixtures/olist_mini
+          uv run commerce analytics build
+          uv run commerce analytics test
+          uv run commerce metrics summary
+
+      - name: Integration and smoke tests
+        run: uv run pytest -m "integration or smoke"
+
+  postgres:
+    name: Warehouse on PostgreSQL
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: commerce
+          POSTGRES_USER: commerce
+          POSTGRES_PASSWORD: commerce_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U commerce -d commerce"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+
+    env:
+      COMMERCE_WAREHOUSE_BACKEND: postgres
+      COMMERCE_POSTGRES_HOST: localhost
+      COMMERCE_POSTGRES_PORT: 5432
+      COMMERCE_POSTGRES_DB: commerce
+      COMMERCE_POSTGRES_USER: commerce
+      COMMERCE_POSTGRES_PASSWORD: commerce_ci
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v3
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+
+      - run: uv sync --locked --all-groups
+
+      - name: Create warehouse layers
+        run: uv run commerce warehouse init
+
+      - name: Load, build, assert on PostgreSQL
+        run: |
+          uv run commerce warehouse load --source tests/fixtures/olist_mini
+          uv run commerce analytics build
+          uv run commerce analytics test --verbose
+          uv run commerce metrics summary
+
+      - name: Cross-engine parity and PostgreSQL tests
+        run: uv run pytest -m "postgres or integration"
+
+      - name: Render the analytical report
+        run: uv run commerce report --output ${{ runner.temp }}/report
+
+  nlp:
+    name: NLP baseline
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v3
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+
+      - run: uv sync --locked --all-groups
+
+      - name: Train and evaluate the sentiment baseline
+        run: |
+          uv run commerce nlp train \
+            --corpus tests/fixtures/nlp/reviews_pt.csv --no-warehouse
+          uv run commerce nlp evaluate \
+            --corpus tests/fixtures/nlp/reviews_pt.csv --no-warehouse
+          uv run commerce nlp signals \
+            --corpus tests/fixtures/nlp/reviews_pt.csv --no-warehouse
+
+      - name: Evaluate the alternative label mappings
+        run: |
+          for scheme in binary_drop_neutral binary_negative_vs_rest; do
+            uv run commerce nlp evaluate \
+              --corpus tests/fixtures/nlp/reviews_pt.csv --no-warehouse --scheme "$scheme"
+          done
+
+      - name: Upload evaluation metrics
+        uses: actions/upload-artifact@v4
+        with:
+          name: nlp-evaluation
+          path: artifacts/evaluation/
+          if-no-files-found: error
+
+  ai:
+    name: AI layer - guardrails, retrieval, evaluation
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v3
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+
+      - run: uv sync --locked --all-groups
+
+      # Runs first and on its own: a dropped adversarial block is a security
+      # regression, and it should be the first thing that goes red.
+      - name: SQL guardrail - adversarial suite
+        run: uv run python scripts/run_evals.py --suite sql_policy --strict
+
+      - name: Retrieval quality
+        run: uv run python scripts/run_evals.py --suite retrieval --strict
+
+      - name: Triage routing
+        run: uv run python scripts/run_evals.py --suite triage --strict
+
+      # The same gates as pytest assertions, with explicit numeric floors, plus
+      # the prompt-registry and provider-contract tests.
+      - name: Evaluation gates, prompts and provider contract
+        run: uv run pytest tests/eval tests/contract tests/ai -q
+
+      - name: Full evaluation report
+        run: |
+          uv run python scripts/run_evals.py --json ${{ runner.temp }}/evals.json
+
+      - name: Upload evaluation report
+        uses: actions/upload-artifact@v4
+        with:
+          name: evaluation-report
+          path: ${{ runner.temp }}/evals.json
+          if-no-files-found: error
+
+      # Offline benchmarks. These print real numbers and would fail loudly if
+      # the corpus or the router stopped building.
+      - name: Benchmarks (offline)
+        run: |
+          uv run python scripts/benchmark.py retrieval
+          uv run python scripts/benchmark.py cost
+          uv run python scripts/benchmark.py triage-rate
+
+      - name: Prompts and catalogue are loadable
+        run: |
+          uv run commerce ai config
+          uv run commerce ai catalogue
+          uv run commerce ai boundaries
+
+  hygiene:
+    name: Repository hygiene
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v3
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+
+      - run: uv sync --locked --all-groups
+
+      - name: No dataset, credential or artifact files are tracked
+        run: |
+          uv run python scripts/check_no_raw_data.py $(git ls-files)
+
+      - name: Lockfile is in sync with pyproject.toml
+        run: uv lock --check
+
+      - name: No API key is committed anywhere
+        run: |
+          if git grep -nIE 'sk-ant-[A-Za-z0-9_-]{8,}' -- . ':!*.lock'; then
+            echo "::error::A provider API key appears to be committed."
+            exit 1
+          fi
+
+      - name: The AI layer imports without credentials
+        run: |
+          uv run python -c "
+          from commerce_intelligence.ai.llm.client import build_client, StubClient
+          assert isinstance(build_client(), StubClient), 'expected the stub transport'
+          print('AI layer falls back to the stub transport, as designed')
+          "
+
+      - name: Docker image builds
+        run: docker build -t commerce-intelligence:ci .

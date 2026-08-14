@@ -1,0 +1,8 @@
+product_id,product_category_name,product_name_lenght,product_description_lenght,product_photos_qty,product_weight_g,product_length_cm,product_height_cm,product_width_cm
+PROD_001,cama_mesa_banho,40,250,2,1200,30,10,25
+PROD_002,relogios_presentes,55,300,3,300,16,8,12
+PROD_003,informatica_acessorios,48,420,4,750,25,12,20
+PROD_004,moveis_decoracao,60,500,5,8500,80,40,60
+PROD_005,cama_mesa_banho,35,180,1,2200,40,15,30
+PROD_006,,30,120,1,500,20,10,15
+PROD_007,artigos_de_festas,45,260,2,900,28,14,18

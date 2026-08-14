@@ -1,0 +1,14 @@
+review_id,order_id,review_score,review_comment_title,review_comment_message,review_creation_date,review_answer_timestamp
+REV_0001,ORD_0001,5,Muito bom,"Produto excelente, chegou antes do prazo. Recomendo!",2017-05-11 00:00:00,2017-05-12 09:30:00
+REV_0002,ORD_0002,1,Atraso,"Pedido atrasou muito, esperei mais de uma semana alem do prazo. Pessimo.",2017-06-21 00:00:00,2017-06-22 08:15:00
+REV_0003,ORD_0003,4,,"Bom produto, entrega no prazo combinado.",2017-07-19 00:00:00,2017-07-20 10:00:00
+REV_0004,ORD_0004,1,Nao recomendo,"Nunca recebi meu pedido no prazo, atraso absurdo na entrega.",2017-08-26 00:00:00,2017-08-27 11:20:00
+REV_0005,ORD_0004,2,Demorou,"Produto veio com defeito e a entrega demorou demais.",2017-08-28 00:00:00,2017-08-29 14:00:00
+REV_0006,ORD_0005,2,,"Demorou demais para chegar, produto ok mas o frete atrasou.",2017-10-01 00:00:00,2017-10-02 09:00:00
+REV_0007,ORD_0006,5,Otimo,"Entrega super rapida, chegou muito antes do previsto.",2017-10-09 00:00:00,2017-10-09 20:00:00
+REV_0008,ORD_0007,3,,"Produto razoavel, entrega um pouco atrasada.",2017-11-28 00:00:00,2017-11-29 08:00:00
+REV_0009,ORD_0008,3,,,2018-01-31 00:00:00,2018-02-01 07:45:00
+REV_0010,ORD_0009,1,Cancelado,"Pedido cancelado sem aviso, pessimo atendimento do vendedor.",2018-02-21 00:00:00,2018-02-22 10:10:00
+REV_0011,ORD_0010,4,,"Gostei do produto, atendimento do vendedor foi bom.",2018-03-16 00:00:00,2018-03-17 12:00:00
+REV_0012,ORD_0011,5,Perfeito,"Chegou rapidinho e bem embalado, adorei.",2018-04-17 00:00:00,2018-04-17 18:00:00
+REV_0013,ORD_0012,1,Quebrado,"Vendedor nao respondeu minhas mensagens e o produto chegou quebrado.",2018-06-06 00:00:00,2018-06-07 09:00:00
